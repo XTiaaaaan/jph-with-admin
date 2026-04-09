@@ -1,13 +1,13 @@
 <?php
 // ============================================================
-//  login.php  –  Login page with PHP + MySQL authentication
-//  Also handles admin login — no separate admin login page needed.
+//  login.php  –  User login page with email_verified check
+//  Updated: blocks login if email not yet verified
 // ============================================================
 require_once 'includes/db.php';
 require_once 'includes/auth.php';
 require_once 'admin/includes/admin_auth.php';
 
-// Already logged in → go to account (or admin dashboard if admin)
+// Already logged in → redirect
 if (is_logged_in() || is_admin_logged_in()) {
     if (is_admin_logged_in()) {
         header('Location: admin/dashboard.php');
@@ -36,9 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt->close();
 
         if ($admin && verify_password($plain, $admin['password_hash'])) {
-            // Log in as admin (sets admin session vars)
             login_admin($admin);
-            // Update last login timestamp
             $upd = $db->prepare("UPDATE admins SET last_login = NOW() WHERE id = ?");
             $upd->bind_param('i', $admin['id']);
             $upd->execute();
@@ -48,17 +46,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         // --- Check regular users ---
-        $stmt = $db->prepare("SELECT id, first_name, last_name, email, password_hash FROM users WHERE email = ? LIMIT 1");
+        $stmt = $db->prepare("SELECT id, first_name, last_name, email, password_hash, email_verified FROM users WHERE email = ? LIMIT 1");
         $stmt->bind_param('s', $email);
         $stmt->execute();
         $user = $stmt->get_result()->fetch_assoc();
         $stmt->close();
 
         if ($user && verify_password($plain, $user['password_hash'])) {
-            login_user($user);
-            $redirect = $_GET['redirect'] ?? 'index.php';
-            header('Location: ' . $redirect);
-            exit;
+            // NEW: Check email verification
+            if (!$user['email_verified']) {
+                $error = 'Your email is not verified yet. Please check your inbox for the verification link. <a href="resend_verification.php?email=' . urlencode($email) . '" class="alert-link">Resend verification email</a>';
+            } else {
+                login_user($user);
+                $redirect = $_GET['redirect'] ?? 'index.php';
+                header('Location: ' . $redirect);
+                exit;
+            }
         } else {
             $error = 'Invalid email or password.';
         }
@@ -89,11 +92,21 @@ $page_title = 'Log In – JPH Sports Complex';
     <p class="text-muted text-center small mb-4">Sign in to your account</p>
 
     <?php if ($error): ?>
-    <div class="alert alert-danger py-2 small"><?= htmlspecialchars($error) ?></div>
+    <div class="alert alert-danger py-2 small"><?= $error ?></div>
     <?php endif; ?>
 
     <?php if (isset($_GET['registered'])): ?>
-    <div class="alert alert-success py-2 small">Account created! You can now log in.</div>
+    <div class="alert alert-success py-2 small">
+      <i class="bi bi-envelope-check me-1"></i>
+      Account created! Please verify your email before logging in.
+    </div>
+    <?php endif; ?>
+
+    <?php if (isset($_GET['verified'])): ?>
+    <div class="alert alert-success py-2 small">
+      <i class="bi bi-patch-check me-1"></i>
+      Email verified! You can now log in.
+    </div>
     <?php endif; ?>
 
     <form method="POST" action="login.php<?= isset($_GET['redirect']) ? '?redirect='.urlencode($_GET['redirect']) : '' ?>">
@@ -119,11 +132,6 @@ $page_title = 'Log In – JPH Sports Complex';
 
     <p class="text-center small text-muted">No account yet? <a href="register.php" class="auth-link">Register Now</a></p>
 
-    <div class="mt-3 p-3 rounded-3" style="background:#f9f5e7; font-size:0.78rem; color:#666;">
-      <strong>Test credentials:</strong><br>
-      <span class="text-muted">User &mdash;</span> <small>test@user.com</small> / <small>123456</small><br>
-      <span class="text-muted">Admin &mdash;</span> <small>admin@jph.com</small> / <small>123456</small>
-    </div>
   </div>
 </div>
 
