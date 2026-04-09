@@ -4,7 +4,8 @@
 //  Only accepts accounts with role = 'super_admin'
 // ============================================================
 require_once __DIR__ . '/../includes/db.php';
-require_once __DIR__ . '/../admin/includes/admin_auth.php';
+require_once realpath(__DIR__ . '/../admin/includes/admin_auth.php');
+
 
 if (is_admin_logged_in() && ($_SESSION['jph_admin_role'] ?? '') === 'super_admin') {
     header('Location: ../admin/dashboard.php');
