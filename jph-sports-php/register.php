@@ -1,9 +1,10 @@
 <?php
 // ============================================================
-//  register.php  –  User registration with MySQL
+//  register.php  –  User registration with email verification
 // ============================================================
 require_once 'includes/db.php';
 require_once 'includes/auth.php';
+require_once 'includes/smtp_helper.php';
 
 if (is_logged_in()) {
     header('Location: account.php');
@@ -36,24 +37,63 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (!$agree) {
         $error = 'Please agree to the Terms and Conditions.';
     } else {
+        $db = db();
+
         // Check duplicate email
-        $stmt = db()->prepare("SELECT id FROM users WHERE email = ? LIMIT 1");
+        $stmt = $db->prepare("SELECT id, email_verified FROM users WHERE email = ? LIMIT 1");
         $stmt->bind_param('s', $email);
         $stmt->execute();
-        $stmt->store_result();
+        $existing = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
 
-        if ($stmt->num_rows > 0) {
-            $error = 'An account with this email already exists.';
-            $stmt->close();
+        if ($existing) {
+            if (!$existing['email_verified']) {
+                // Resend verification email for unverified account
+                $token   = bin2hex(random_bytes(32));
+                $expires = date('Y-m-d H:i:s', strtotime('+24 hours'));
+
+                $del = $db->prepare("DELETE FROM email_verifications WHERE email = ?");
+                $del->bind_param('s', $email);
+                $del->execute();
+                $del->close();
+
+                $ins2 = $db->prepare("INSERT INTO email_verifications (email, token, expires_at) VALUES (?,?,?)");
+                $ins2->bind_param('sss', $email, $token, $expires);
+                $ins2->execute();
+                $ins2->close();
+
+                send_verification_email($email, $first . ' ' . $last, $token);
+                $success = 'A new verification email has been sent to <strong>' . htmlspecialchars($email) . '</strong>. Please check your inbox (and spam folder).';
+            } else {
+                $error = 'An account with this email already exists.';
+            }
         } else {
-            $stmt->close();
+            // Insert new user
             $hash = hash_password($pwd);
-            $ins  = db()->prepare("INSERT INTO users (first_name, last_name, email, phone, password_hash) VALUES (?,?,?,?,?)");
+            $ins  = $db->prepare("INSERT INTO users (first_name, last_name, email, phone, password_hash, email_verified) VALUES (?,?,?,?,?,0)");
             $ins->bind_param('sssss', $first, $last, $email, $phone, $hash);
+
             if ($ins->execute()) {
                 $ins->close();
-                header('Location: login.php?registered=1');
-                exit;
+
+                // Save token to email_verifications table
+                $token   = bin2hex(random_bytes(32));
+                $expires = date('Y-m-d H:i:s', strtotime('+24 hours'));
+
+                $ins2 = $db->prepare("INSERT INTO email_verifications (email, token, expires_at) VALUES (?,?,?)");
+                $ins2->bind_param('sss', $email, $token, $expires);
+                $ins2->execute();
+                $ins2->close();
+
+                // Send verification email
+                $sent = send_verification_email($email, $first . ' ' . $last, $token);
+
+                if ($sent) {
+                    $success = 'Account created! A verification email has been sent to <strong>' . htmlspecialchars($email) . '</strong>. Please check your inbox and verify before logging in.';
+                } else {
+                    $success = 'Account created, but we could not send the verification email. Please contact support.';
+                }
+                $vals = [];
             } else {
                 $error = 'Registration failed. Please try again.';
                 $ins->close();
@@ -88,6 +128,15 @@ $page_title = 'Register – JPH Sports Complex';
     <div class="alert alert-danger py-2 small"><?= htmlspecialchars($error) ?></div>
     <?php endif; ?>
 
+    <?php if ($success): ?>
+    <div class="alert alert-success py-2 small">
+      <i class="bi bi-envelope-check-fill me-1"></i><?= $success ?>
+    </div>
+    <div class="text-center mt-2">
+      <a href="login.php" class="btn btn-yellow w-100 py-2">Go to Login</a>
+    </div>
+    <?php else: ?>
+
     <form method="POST" action="register.php">
       <div class="row g-3">
         <div class="col-6">
@@ -105,6 +154,9 @@ $page_title = 'Register – JPH Sports Complex';
         <label class="form-label">Email</label>
         <input type="email" name="email" class="form-control" placeholder="spicyking@gmail.com"
                value="<?= htmlspecialchars($vals['email'] ?? '') ?>" required>
+        <div class="form-text text-muted small mt-1">
+          <i class="bi bi-info-circle"></i> A verification link will be sent to this email.
+        </div>
       </div>
       <div class="mt-3">
         <label class="form-label">Phone Number</label>
@@ -130,9 +182,11 @@ $page_title = 'Register – JPH Sports Complex';
           Yes, I agree to the <a href="#" class="auth-link">Terms and Conditions</a>
         </label>
       </div>
-      <button type="submit" class="btn btn-yellow w-100 py-2 mb-3">Register</button>
+      <button type="submit" class="btn btn-yellow w-100 py-2 mb-3">Register &amp; Send Verification</button>
     </form>
     <p class="text-center small text-muted">Already have an account? <a href="login.php" class="auth-link">Login Now</a></p>
+
+    <?php endif; ?>
   </div>
 </div>
 

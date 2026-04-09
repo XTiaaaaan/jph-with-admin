@@ -14,6 +14,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $db->query("UPDATE users SET student_verified=$val WHERE id=$id");
         $_SESSION['admin_flash'] = ['type'=>'success','msg'=>'Student verification updated.'];
 
+    } elseif ($action === 'toggle_email_verified') {
+        // Toggle email_verified status (Admin & Superadmin can do this)
+        $id  = (int)$_POST['id'];
+        $val = (int)$_POST['email_verified'];
+        $stmt = $db->prepare("UPDATE users SET email_verified = ? WHERE id = ?");
+        $stmt->bind_param('ii', $val, $id);
+        $stmt->execute();
+        $stmt->close();
+        $label = $val ? 'Account marked as verified.' : 'Account marked as not valid.';
+        $_SESSION['admin_flash'] = ['type'=>'success','msg'=> $label];
+
     } elseif ($action === 'delete') {
         $id = (int)$_POST['id'];
         $stmt = $db->prepare("DELETE FROM users WHERE id=?");
@@ -39,10 +50,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // Filters
-$f_student = $_GET['student'] ?? '';
+$f_student       = $_GET['student'] ?? '';
+$f_email_verified = $_GET['email_verified'] ?? '';
 $where  = '1=1';
 $params = []; $types = '';
 if ($f_student !== '') { $where .= ' AND is_student=?'; $params[] = (int)$f_student; $types .= 'i'; }
+if ($f_email_verified !== '') { $where .= ' AND email_verified=?'; $params[] = (int)$f_email_verified; $types .= 'i'; }
 
 $stmt = $db->prepare("
   SELECT u.*,
@@ -64,7 +77,7 @@ include __DIR__ . '/includes/layout_head.php';
 <div class="d-flex align-items-center justify-content-between mb-4 flex-wrap gap-3">
   <div>
     <h5 class="fw-700 mb-0">User Management</h5>
-    <div class="text-muted-custom" style="font-size:0.82rem;">View registered users, activity, and student verification</div>
+    <div class="text-muted-custom" style="font-size:0.82rem;">View registered users, email verification status, and student verification</div>
   </div>
 </div>
 
@@ -77,10 +90,15 @@ include __DIR__ . '/includes/layout_head.php';
         <input type="text" class="admin-form-control" placeholder="Search by name, email, phone..."
                data-search-target="#usersTable">
       </div>
-      <select name="student" class="admin-form-control admin-form-select" style="max-width:180px;">
+      <select name="student" class="admin-form-control admin-form-select" style="max-width:160px;">
         <option value="">All Users</option>
         <option value="1" <?= $f_student==='1'?'selected':'' ?>>Students Only</option>
         <option value="0" <?= $f_student==='0'?'selected':'' ?>>Non-Students</option>
+      </select>
+      <select name="email_verified" class="admin-form-control admin-form-select" style="max-width:180px;">
+        <option value="">All Statuses</option>
+        <option value="1" <?= $f_email_verified==='1'?'selected':'' ?>>Email Verified</option>
+        <option value="0" <?= $f_email_verified==='0'?'selected':'' ?>>Not Verified</option>
       </select>
       <button type="submit" class="btn-admin-primary"><i class="bi bi-funnel"></i> Filter</button>
       <a href="users.php" class="btn-admin-outline">Clear</a>
@@ -96,6 +114,7 @@ include __DIR__ . '/includes/layout_head.php';
           <th>#</th>
           <th>User</th>
           <th>Contact</th>
+          <th>Email Status</th>
           <th>Student</th>
           <th>Bookings</th>
           <th>Last Booking</th>
@@ -117,6 +136,32 @@ include __DIR__ . '/includes/layout_head.php';
             </div>
           </td>
           <td style="font-size:0.83rem;"><?= $row['phone'] ? htmlspecialchars($row['phone']) : '<span style="color:var(--text-muted-custom);">—</span>' ?></td>
+
+          <!-- Email Verified Column with toggle -->
+          <td>
+            <div class="d-flex align-items-center gap-1 flex-wrap">
+              <?php if ($row['email_verified']): ?>
+                <span class="badge-status badge-confirmed">
+                  <i class="bi bi-patch-check-fill"></i> Verified
+                </span>
+              <?php else: ?>
+                <span class="badge-status badge-cancelled">
+                  <i class="bi bi-x-circle"></i> Not Valid
+                </span>
+              <?php endif; ?>
+              <!-- Toggle button — both admin & superadmin can use this -->
+              <form method="POST" style="display:inline;" title="<?= $row['email_verified'] ? 'Mark as Not Valid' : 'Mark as Verified' ?>">
+                <input type="hidden" name="action" value="toggle_email_verified">
+                <input type="hidden" name="id" value="<?= $row['id'] ?>">
+                <input type="hidden" name="email_verified" value="<?= $row['email_verified'] ? 0 : 1 ?>">
+                <button type="submit" class="btn-icon btn-icon-toggle" style="width:26px;height:26px;font-size:0.75rem;"
+                        title="<?= $row['email_verified'] ? 'Revoke verification' : 'Mark as verified' ?>">
+                  <i class="bi bi-arrow-left-right"></i>
+                </button>
+              </form>
+            </div>
+          </td>
+
           <td>
             <?php if ($row['is_student']): ?>
               <div class="d-flex align-items-center gap-1 flex-wrap">
@@ -175,21 +220,6 @@ include __DIR__ . '/includes/layout_head.php';
   </div>
 </div>
 
-<!-- View Student ID Modal -->
-<div class="modal fade admin-modal" id="studentIdModal" tabindex="-1">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h5 class="modal-title"><i class="bi bi-mortarboard me-2"></i>Student ID</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-      </div>
-      <div class="modal-body text-center">
-        <img id="studentIdImg" src="" alt="Student ID" style="max-width:100%;border-radius:10px;max-height:60vh;object-fit:contain;">
-      </div>
-    </div>
-  </div>
-</div>
-
 <!-- Edit User Modal -->
 <div class="modal fade admin-modal" id="editUserModal" tabindex="-1">
   <div class="modal-dialog modal-dialog-centered">
@@ -238,10 +268,6 @@ function openEditUser(u) {
   document.getElementById('edit_user_email').value = u.email;
   document.getElementById('edit_user_phone').value = u.phone || '';
   new bootstrap.Modal(document.getElementById('editUserModal')).show();
-}
-function viewStudentId(filename) {
-  document.getElementById('studentIdImg').src = '../uploads/student_ids/' + filename;
-  new bootstrap.Modal(document.getElementById('studentIdModal')).show();
 }
 </script>
 <?php include __DIR__ . '/includes/layout_foot.php'; ?>
