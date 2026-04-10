@@ -47,14 +47,27 @@ if (empty($announcements)) {
 // -------------------------------------------------------
 // 2. COURT CATALOGUE  (static definition of all courts)
 // -------------------------------------------------------
+// Court catalogue for FACILITY STATUS (8 separate courts)
 $all_courts = [
+    ['court_id' => 'basketball-1', 'court_name' => 'Basketball Court #1',  'sport' => 'basketball', 'icon' => 'bi-dribbble'],
+    ['court_id' => 'basketball-2', 'court_name' => 'Basketball Court #2',  'sport' => 'basketball', 'icon' => 'bi-dribbble'],
+    ['court_id' => 'volleyball-1', 'court_name' => 'Volleyball Court #1',  'sport' => 'volleyball', 'icon' => 'bi-people'],
+    ['court_id' => 'volleyball-2', 'court_name' => 'Volleyball Court #2',  'sport' => 'volleyball', 'icon' => 'bi-people'],
+    ['court_id' => 'badminton-1',  'court_name' => 'Badminton Court #1',   'sport' => 'badminton',  'icon' => 'bi-activity'],
+    ['court_id' => 'badminton-2',  'court_name' => 'Badminton Court #2',   'sport' => 'badminton',  'icon' => 'bi-activity'],
+    ['court_id' => 'tennis-1',     'court_name' => 'Tennis Court #1',      'sport' => 'tennis',     'icon' => 'bi-trophy'],
+    ['court_id' => 'tennis-2',     'court_name' => 'Tennis Court #2',      'sport' => 'tennis',     'icon' => 'bi-trophy'],
+];
+ 
+// Court catalogue for AVAILABLE COURTS section (4 combined courts)
+$display_court_catalogue = [
     [
         'court_id'    => 'bvball-1',
         'court_name'  => 'Basketball & Volleyball Court #1',
         'sport'       => 'basketball',
         'icon'        => 'bi-dribbble',
         'image'       => 'assets/images/basketball.jpg',
-        'alt'         => 'Basketball Court',
+        'alt'         => 'Basketball & Volleyball Court',
         'price_range' => '₱280 – 400',
         'base_price'  => 280,
     ],
@@ -64,27 +77,27 @@ $all_courts = [
         'sport'       => 'volleyball',
         'icon'        => 'bi-people',
         'image'       => 'assets/images/volleyball.jpg',
-        'alt'         => 'Volleyball Court',
+        'alt'         => 'Basketball & Volleyball Court',
         'price_range' => '₱280 – 400',
         'base_price'  => 280,
     ],
     [
         'court_id'    => 'bt-1',
-        'court_name'  => 'Badminton & Tennis Court #1',
+        'court_name'  => 'Tennis & Badminton Court #1',
         'sport'       => 'badminton',
         'icon'        => 'bi-activity',
         'image'       => 'assets/images/badminton.jpg',
-        'alt'         => 'Badminton Court',
+        'alt'         => 'Tennis & Badminton Court',
         'price_range' => '₱300 – 500',
         'base_price'  => 300,
     ],
     [
         'court_id'    => 'bt-2',
-        'court_name'  => 'Badminton & Tennis Court #2',
+        'court_name'  => 'Tennis & Badminton Court #2',
         'sport'       => 'tennis',
         'icon'        => 'bi-trophy',
         'image'       => 'assets/images/tennis.jpg',
-        'alt'         => 'Tennis Court',
+        'alt'         => 'Tennis & Badminton Court',
         'price_range' => '₱300 – 500',
         'base_price'  => 300,
     ],
@@ -114,44 +127,68 @@ if ($stmt) {
     $stmt->close();
 }
  
-// 3b. Also check bookings table (covers cases where schedules is not seeded)
+// 3b. Also check bookings table — only mark occupied if current time
+//     falls within the booking's actual time_slot (e.g. "9:00 AM - 10:00 AM")
 $bk_res = db()->query(
-    "SELECT DISTINCT court_name FROM bookings
+    "SELECT court_name, time_slot FROM bookings
      WHERE booking_date = '$today'
        AND status IN ('confirmed','pending')"
 );
 if ($bk_res) {
+    $now_ts = time();
+ 
     while ($bk = $bk_res->fetch_assoc()) {
-        foreach ($all_courts as $c) {
-            // fuzzy match
-            if (stripos($bk['court_name'], $c['court_name']) !== false
-                || stripos($c['court_name'], $bk['court_name']) !== false) {
-                $occupied_now[$c['court_id']] = true;
+        $occupied = false;
+ 
+        // Parse time_slot — expected format: "9:00 AM - 10:00 AM"
+        if (!empty($bk['time_slot'])) {
+            $parts = explode(' - ', $bk['time_slot']);
+            if (count($parts) === 2) {
+                $slot_start = strtotime($parts[0], strtotime($today));
+                $slot_end   = strtotime($parts[1], strtotime($today));
+                if ($slot_start && $slot_end && $now_ts >= $slot_start && $now_ts < $slot_end) {
+                    $occupied = true;
+                }
+            }
+        }
+ 
+        if ($occupied) {
+            foreach ($all_courts as $c) {
+                // fuzzy match court name
+                if (stripos($bk['court_name'], $c['court_name']) !== false
+                    || stripos($c['court_name'], $bk['court_name']) !== false) {
+                    $occupied_now[$c['court_id']] = true;
+                }
             }
         }
     }
 }
  
 // -------------------------------------------------------
-// 4. AVAILABLE COURTS  (courts not occupied right now)
-//    Show up to 3 available courts.
-//    If fewer than 3 are available, fill remaining slots
-//    with the next available court (cycling through the list)
-//    so the section always shows 3 options.
+// 4. AVAILABLE COURTS  (uses the 4 combined court catalogue)
+//    A combined court is "occupied" if either of its individual
+//    courts is occupied in $occupied_now.
 // -------------------------------------------------------
+$combined_occupied = [
+    'bvball-1' => isset($occupied_now['basketball-1']) || isset($occupied_now['volleyball-1']),
+    'bvball-2' => isset($occupied_now['basketball-2']) || isset($occupied_now['volleyball-2']),
+    'bt-1'     => isset($occupied_now['badminton-1'])  || isset($occupied_now['tennis-1']),
+    'bt-2'     => isset($occupied_now['badminton-2'])  || isset($occupied_now['tennis-2']),
+];
+ 
 $available_courts   = [];
 $unavailable_courts = [];
-foreach ($all_courts as $c) {
-    if (!isset($occupied_now[$c['court_id']])) {
+foreach ($display_court_catalogue as $c) {
+    if (!$combined_occupied[$c['court_id']]) {
         $available_courts[] = $c;
     } else {
         $unavailable_courts[] = $c;
     }
 }
-// Display up to 3 available; pad with un-occupied extras if needed
-$display_courts = array_slice($available_courts, 0, 3);
-if (count($display_courts) < 3) {
-    $pad            = array_slice($unavailable_courts, 0, 3 - count($display_courts));
+// Always show all 4; available first, occupied padded after
+$display_courts = array_slice($available_courts, 0, 4);
+if (count($display_courts) < 4) {
+    $pad            = array_slice($unavailable_courts, 0, 4 - count($display_courts));
     $display_courts = array_merge($display_courts, $pad);
 }
  
@@ -237,8 +274,8 @@ for ($i = 0; $i < min(count($deal_codes), 2); $i++) {
       ];
       foreach ($all_courts as $c):
           $is_occ = isset($occupied_now[$c['court_id']]);
-          $badge  = $is_occ ? 'bg-danger'  : 'bg-success';
-          $label  = $is_occ ? 'Occupied'   : 'Available';
+          $badge  = $is_occ ? 'bg-danger' : 'bg-success';
+          $label  = $is_occ ? 'Occupied'  : 'Available';
           $icon   = $sport_icons[$c['sport']] ?? 'bi-building';
       ?>
       <div class="col-6 col-md-3">
@@ -257,13 +294,14 @@ for ($i = 0; $i < min(count($deal_codes), 2); $i++) {
     <?php
     $avail_cnt = count($all_courts) - count($occupied_now);
     $occ_cnt   = count($occupied_now);
+    $total_cnt = count($all_courts);
     ?>
     <div class="mt-3 text-center">
       <span class="badge bg-success me-2 px-3 py-2 fs-small">
-        <i class="bi bi-check-circle me-1"></i><?= $avail_cnt ?> Available
+        <i class="bi bi-check-circle me-1"></i><?= $avail_cnt ?> / <?= $total_cnt ?> Available
       </span>
       <span class="badge bg-danger px-3 py-2 fs-small">
-        <i class="bi bi-x-circle me-1"></i><?= $occ_cnt ?> Occupied
+        <i class="bi bi-x-circle me-1"></i><?= $occ_cnt ?> / <?= $total_cnt ?> Occupied
       </span>
     </div>
   </div>
@@ -295,7 +333,7 @@ for ($i = 0; $i < min(count($deal_codes), 2); $i++) {
       <?php foreach ($display_courts as $c):
           $is_occ = isset($occupied_now[$c['court_id']]);
       ?>
-      <div class="col-12 col-md-6 col-lg-4">
+      <div class="col-12 col-sm-6 col-lg-3">
         <div class="court-card rounded-3 overflow-hidden<?= $is_occ ? ' opacity-75' : '' ?>">
           <div class="court-img-wrap position-relative">
             <img src="<?= htmlspecialchars($c['image']) ?>"
