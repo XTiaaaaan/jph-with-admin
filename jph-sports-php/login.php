@@ -7,13 +7,9 @@ require_once 'includes/db.php';
 require_once 'includes/auth.php';
 require_once 'admin/includes/admin_auth.php';
 
-// Already logged in → redirect
-if (is_logged_in() || is_admin_logged_in()) {
-    if (is_admin_logged_in()) {
-        header('Location: admin/dashboard.php');
-    } else {
-        header('Location: account.php');
-    }
+// Only redirect if a regular user is already logged in
+if (is_logged_in()) {
+    header('Location: account.php');
     exit;
 }
 
